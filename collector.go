@@ -405,20 +405,20 @@ func (c *Collector) scrapeMethod(method string) (map[string][]MetricValue, error
 		fallthrough
 	case "tm.stats":
 		for _, item := range items {
-			i, _ := item.Value.Int()
+			v := toFloat(method, item.Key, item.Value)
 
 			if codeRegex.MatchString(item.Key) {
 				// this item is a "code" statistic, eg "200" or "6xx"
 				metrics["codes"] = append(metrics["codes"],
 					MetricValue{
-						Value: float64(i),
+						Value: v,
 						Labels: map[string]string{
 							"code": item.Key,
 						},
 					},
 				)
 			} else {
-				metrics[item.Key] = []MetricValue{{Value: float64(i)}}
+				metrics[item.Key] = []MetricValue{{Value: v}}
 			}
 		}
 	case "pkg.stats":
@@ -468,8 +468,11 @@ func (c *Collector) scrapeMethod(method string) (map[string][]MetricValue, error
 		fallthrough
 	case "core.uptime":
 		for _, item := range items {
-			i, _ := item.Value.Int()
-			metrics[item.Key] = []MetricValue{{Value: float64(i)}}
+			if !isDefinedMetric(method, item.Key) {
+				continue
+			}
+
+			metrics[item.Key] = []MetricValue{{Value: toFloat(method, item.Key, item.Value)}}
 		}
 	case "dispatcher.list":
 		targets, err := parseDispatcherTargets(items)
@@ -497,6 +500,31 @@ func (c *Collector) scrapeMethod(method string) (map[string][]MetricValue, error
 	}
 
 	return metrics, nil
+}
+
+func toFloat(method string, key string, record binrpc.Record) float64 {
+	switch record.Type {
+	case binrpc.TypeInt:
+		i, _ := record.Int()
+		return float64(i)
+	case binrpc.TypeDouble:
+		d, _ := record.Double()
+		return d
+	}
+
+	log.Warnf("%s: unsupported value type %d for key %q", method, record.Type, key)
+
+	return 0
+}
+
+func isDefinedMetric(method string, key string) bool {
+	for _, metric := range metricsList[method] {
+		if metric.Name == key {
+			return true
+		}
+	}
+
+	return false
 }
 
 // parseDispatcherTargets parses the "dispatcher.list" result and returns a list of targets.
